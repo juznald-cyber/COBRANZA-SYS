@@ -2044,11 +2044,18 @@ body:not(.theme-dark) .periodo-item {
     align-items: stretch !important;
     gap: 10px;
   }
-  #tab-clientes #btnNuevoCliente {
+  #tab-clientes .clientes-head-actions {
+    display: grid !important;
+    grid-template-columns: 1fr 1fr;
+    gap: 8px;
+    width: 100%;
+  }
+  #tab-clientes #btnNuevoCliente,
+  #tab-clientes #btnExportClientesXls {
     width: 100%;
     justify-content: center;
-    padding: 10px 14px;
-    font-size: 13px;
+    padding: 10px 10px;
+    font-size: 12.5px;
   }
   #tab-clientes .dash-section > div:last-child {
     flex-direction: column;
@@ -2378,6 +2385,7 @@ body:not(.theme-dark) .periodo-item {
       <button class="btn btn-sm" id="btnRepPorCobrar">Cuentas por cobrar</button>
       <button class="btn btn-sm" id="btnRepPagadas">Cobradas / pagadas</button>
       <button class="btn btn-sm" id="btnRepTech">Tecnología</button>
+      <button class="btn btn-sm" id="btnRepClientes">Clientes</button>
     </div>
     <div id="dashboardBody"></div>
   </div>
@@ -2470,9 +2478,12 @@ body:not(.theme-dark) .periodo-item {
         <button class="btn btn-sm" id="btnAddEntidad">+ Agregar entidad</button>
       </div>
     </div>
-    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;flex-wrap:wrap;gap:10px;">
       <p style="color:var(--slate);font-size:12.5px;margin:0;">Clientes y servicios fijos. Marca si el cliente exige Orden de Compra antes de facturar.</p>
-      <button class="btn btn-amber btn-sm" id="btnNuevoCliente">+ Nuevo cliente/servicio</button>
+      <div class="clientes-head-actions" style="display:flex;gap:8px;flex-wrap:wrap;">
+        <button class="btn btn-sm" id="btnExportClientesXls" title="Descargar listado de clientes en Excel">⬇ Exportar Excel</button>
+        <button class="btn btn-amber btn-sm" id="btnNuevoCliente">+ Nuevo cliente/servicio</button>
+      </div>
     </div>
     <div class="cliente-head-row">
       <span>Cliente / Servicio</span><span>RUT</span><span>Contacto</span><span>Exige OC</span><span>Exige ROC/HES</span><span>Activo</span><span></span>
@@ -6386,6 +6397,58 @@ function exportTechXlsx(){
   saveWb(wb, 'detalle-tecnologia.xlsx');
 }
 
+/* Informe: listado de clientes y servicios */
+function exportClientesXlsx(){
+  if(!window.XLSX){ toast('Módulo Excel no disponible.', 'err'); return; }
+  if(!state.clients || !state.clients.length){ toast('No hay clientes para exportar.', 'err'); return; }
+  var sorted = state.clients.slice().sort(function(a,b){
+    var ai=(a.activo===false), bi=(b.activo===false);
+    if(ai!==bi) return ai?1:-1;
+    return (a.cliente||'').localeCompare(b.cliente||'') || (a.servicio||'').localeCompare(b.servicio||'');
+  });
+  var rows = sorted.map(function(c){
+    var activo = (c.activo !== false);
+    var lp = ultimaFacturacionCliente(c.id);
+    return {
+      'Cliente': c.cliente || '',
+      'Servicio': c.servicio || '',
+      'RUT': c.rut || '',
+      'Contacto': c.contacto || '',
+      'Correo': c.correo || '',
+      'Exige OC': c.requiereOC ? 'Sí' : 'No',
+      'Exige ROC/HES': c.requiereHES ? 'Sí' : 'No',
+      'Activo': activo ? 'Sí' : 'No',
+      'Última facturación': lp ? fmtPeriodo(lp) : 'Sin facturación'
+    };
+  });
+  var ws = XLSX.utils.json_to_sheet(rows);
+  ws['!cols'] = [
+    { wch: 38 },
+    { wch: 16 },
+    { wch: 15 },
+    { wch: 28 },
+    { wch: 36 },
+    { wch: 10 },
+    { wch: 15 },
+    { wch: 10 },
+    { wch: 20 }
+  ];
+  var wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Clientes');
+  if(state.entidades && state.entidades.length){
+    var entRows = state.entidades.map(function(e){
+      return {
+        'Razón social entidad': (typeof e === 'string') ? e : (e.razon || ''),
+        'RUT entidad': (typeof e === 'string') ? '' : (e.rut || '')
+      };
+    });
+    var wsEnt = XLSX.utils.json_to_sheet(entRows);
+    wsEnt['!cols'] = [{ wch: 34 }, { wch: 16 }];
+    XLSX.utils.book_append_sheet(wb, wsEnt, 'Entidades factoring');
+  }
+  saveWb(wb, 'clientes-servicios.xlsx');
+}
+
 /* Informe: resumen mensual por cliente (matrices facturado / cobrado / pendiente) */
 function recFacturadoVal(rec){ return recTotalFacturado(rec); }
 function recCobradoVal(rec){ var t=0; invoiceLines(rec).forEach(function(l){ if(l.pagado) t+=l.total; }); return t; }
@@ -6799,6 +6862,7 @@ function initEvents(){
   document.getElementById('btnNuevoRegistro').addEventListener('click', openNuevoRegistroModal);
   document.getElementById('btnAddPeriodo').addEventListener('click', openPeriodoModal);
   document.getElementById('btnNuevoCliente').addEventListener('click', function(){ openClientModal(null); });
+  document.getElementById('btnExportClientesXls').addEventListener('click', exportClientesXlsx);
   document.getElementById('btnNuevoTech').addEventListener('click', function(){ openTechModal(null); });
   document.getElementById('btnExportCsv').addEventListener('click', exportResumenCsv);
   document.getElementById('btnExportXls').addEventListener('click', exportResumenXlsx);
@@ -6812,6 +6876,7 @@ function initEvents(){
   document.getElementById('btnRepPorCobrar').addEventListener('click', exportPorCobrarXlsx);
   document.getElementById('btnRepPagadas').addEventListener('click', exportPagadasXlsx);
   document.getElementById('btnRepTech').addEventListener('click', exportTechXlsx);
+  document.getElementById('btnRepClientes').addEventListener('click', exportClientesXlsx);
   document.getElementById('btnConnect').addEventListener('click', connectFile);
   document.getElementById('btnExport').addEventListener('click', exportBackup);
   document.getElementById('btnImportTrigger').addEventListener('click', function(){ document.getElementById('fileImport').click(); });
