@@ -5785,7 +5785,7 @@ function exportResumenCsv(){
   if(periods.length===0){ toast('No hay periodos para exportar.', 'err'); return; }
   var header = ['Cliente','Servicio','RUT'].concat(periods.map(fmtPeriodo));
   var rows = [header];
-  clientsSorted.forEach(function(c){ var row=[c.cliente,c.servicio,c.rut]; periods.forEach(function(p){ var rec=getRecord(c.id,p); row.push(rec ? STATUS_DEFS[computeStatus(rec,c)].label : 'Sin prefactura'); }); rows.push(row); });
+  clientsSorted.forEach(function(c){ var row=[c.cliente,c.servicio,c.rut]; periods.forEach(function(p){ var rec=getRecord(c.id,p); var lbl=rec ? STATUS_DEFS[computeStatus(rec,c)].label : 'Sin prefactura'; var com=recComentario(rec, true); row.push(com ? (lbl + ' — ' + com) : lbl); }); rows.push(row); });
   var csv = rows.map(function(r){ return r.map(function(v){ return '"'+String(v).replace(/"/g,'""')+'"'; }).join(','); }).join('\n');
   var blob = new Blob(['\ufeff'+csv], {type:'text/csv;charset=utf-8'});
   var url = URL.createObjectURL(blob); var a=document.createElement('a'); a.href=url; a.download='resumen-cobranza.csv';
@@ -6575,6 +6575,27 @@ function renderEntidadModal(){
 }
 
 /* ---------- Exportar resumen a Excel (.xlsx) ---------- */
+function recComentario(rec, oneLine){
+  if(!rec || !rec.respuesta || !rec.respuesta.comentario) return '';
+  var txt = String(rec.respuesta.comentario).replace(/\r\n/g, '\n').trim();
+  if(!txt) return '';
+  return oneLine ? txt.replace(/\s*\n+\s*/g, ' ') : txt;
+}
+function buildComentariosSheet(){
+  var clientsSorted = state.clients.slice().sort(function(a,b){ return a.cliente.localeCompare(b.cliente) || a.servicio.localeCompare(b.servicio); });
+  var periods = state.periods.slice().sort();
+  var data = clientsSorted.map(function(c){
+    var row = {'Cliente':c.cliente,'Servicio':c.servicio,'RUT':c.rut};
+    periods.forEach(function(p){
+      var rec = getRecord(c.id, p);
+      row[fmtPeriodo(p)] = recComentario(rec, false);
+    });
+    return row;
+  });
+  var ws = XLSX.utils.json_to_sheet(data);
+  ws['!cols'] = [{wch:32},{wch:16},{wch:14}].concat(periods.map(function(){ return {wch:36}; }));
+  return ws;
+}
 function exportResumenXlsx(){
   if(!window.XLSX){ toast('Módulo Excel no disponible.', 'err'); return; }
   var clientsSorted = state.clients.slice().sort(function(a,b){ return a.cliente.localeCompare(b.cliente) || a.servicio.localeCompare(b.servicio); });
@@ -6582,7 +6603,12 @@ function exportResumenXlsx(){
   if(periods.length===0){ toast('No hay periodos para exportar.', 'err'); return; }
   var estData = clientsSorted.map(function(c){
     var row={'Cliente':c.cliente,'Servicio':c.servicio,'RUT':c.rut};
-    periods.forEach(function(p){ var rec=getRecord(c.id,p); row[fmtPeriodo(p)] = rec ? STATUS_DEFS[computeStatus(rec,c)].label : 'Sin prefactura'; });
+    periods.forEach(function(p){
+      var rec=getRecord(c.id,p);
+      var lbl=rec ? STATUS_DEFS[computeStatus(rec,c)].label : 'Sin prefactura';
+      var com=recComentario(rec, true);
+      row[fmtPeriodo(p)] = com ? (lbl + ' — ' + com) : lbl;
+    });
     return row;
   });
   var montoData = clientsSorted.map(function(c){
@@ -6594,9 +6620,14 @@ function exportResumenXlsx(){
   periods.forEach(function(p){ totalRow[fmtPeriodo(p)] = montoData.reduce(function(a,r){ return a+(r[fmtPeriodo(p)]||0); },0); });
   totalRow['Total']=montoData.reduce(function(a,r){ return a+(r['Total']||0); },0);
   montoData.push(totalRow);
+  var wsEst = XLSX.utils.json_to_sheet(estData);
+  wsEst['!cols'] = [{wch:32},{wch:16},{wch:14}].concat(periods.map(function(){ return {wch:34}; }));
+  var wsMonto = XLSX.utils.json_to_sheet(montoData);
+  wsMonto['!cols'] = [{wch:32},{wch:16},{wch:14}].concat(periods.map(function(){ return {wch:16}; })).concat([{wch:18}]);
   var wb=XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(estData), 'Estado por periodo');
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(montoData), 'Montos facturados');
+  XLSX.utils.book_append_sheet(wb, wsEst, 'Estado por periodo');
+  XLSX.utils.book_append_sheet(wb, wsMonto, 'Montos facturados');
+  XLSX.utils.book_append_sheet(wb, buildComentariosSheet(), 'Comentarios');
   XLSX.writeFile(wb, 'resumen-cobranza.xlsx');
   toast('Excel generado.', 'ok');
 }
@@ -6713,7 +6744,8 @@ function exportPorCobrarXlsx(){
       'Fecha factura': l.fechaFac||'', 'Vencimiento': l.venc||'',
       'Días (+ por vencer / - vencida)': (d===null?'':d),
       'Situación': (d===null?'—':(d<0?'VENCIDA':(d<=7?'Por vencer':'Vigente'))),
-      'Motivo NC': l.ncMotivo || ''
+      'Motivo NC': l.ncMotivo || '',
+      'Comentario': recComentario(r, false)
     };
   });
   var totalOriginal = rows.reduce(function(a,r){ return a+(r['Total Factura']||0); },0);
@@ -6723,10 +6755,17 @@ function exportPorCobrarXlsx(){
     'Cliente':'TOTAL',
     'Total Factura': totalOriginal,
     'Descuento NC': totalNC,
-    'Total a cobrar': totalCobrar
+    'Total a cobrar': totalCobrar,
+    'Comentario': ''
   });
+  var ws = XLSX.utils.json_to_sheet(rows);
+  ws['!cols'] = [
+    {wch:32},{wch:16},{wch:14},{wch:16},{wch:14},{wch:14},
+    {wch:16},{wch:16},{wch:15},{wch:16},{wch:14},{wch:14},
+    {wch:14},{wch:14},{wch:24},{wch:44}
+  ];
   var wb=XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'Por cobrar');
+  XLSX.utils.book_append_sheet(wb, ws, 'Por cobrar');
   saveWb(wb, 'cuentas-por-cobrar.xlsx');
 }
 
@@ -6889,6 +6928,8 @@ function buildResumenVisualSheet(){
       var cell = amt ? (STATUS_SHORT[st] + ' ' + fmtMoney(amt)) : (STATUS_DEFS[st] ? STATUS_DEFS[st].label : '');
       var fecha = recFechaFacturacion(rec);
       if(cell && fecha) cell += ' · ' + fecha;
+      var com = recComentario(rec, true);
+      if(com) cell = cell ? (cell + ' — ' + com) : com;
       row.push(cell);
     });
     row.push(fmtMoney(rowTot));
@@ -6921,7 +6962,7 @@ function buildResumenVisualSheet(){
   totalRow.push(fmtMoney(grand));
   aoa.push(totalRow);
   var ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws['!cols'] = [{wch:40},{wch:14}].concat(periods.map(function(){ return {wch:30}; })).concat([{wch:18}]);
+  ws['!cols'] = [{wch:40},{wch:14}].concat(periods.map(function(){ return {wch:38}; })).concat([{wch:18}]);
   return ws;
 }
 function exportResumenMensualXlsx(){
@@ -6933,6 +6974,7 @@ function exportResumenMensualXlsx(){
   XLSX.utils.book_append_sheet(wb, buildMatrixSheet(recCobradoVal, 'cobrado'), 'Cobrado mensual');
   XLSX.utils.book_append_sheet(wb, buildMatrixSheet(recFactorizadoVal, 'factorizado'), 'Factorizado mensual');
   XLSX.utils.book_append_sheet(wb, buildMatrixSheet(recPendienteVal, 'pendiente'), 'Pendiente mensual');
+  XLSX.utils.book_append_sheet(wb, buildComentariosSheet(), 'Comentarios');
   var leg = [['Código','Estado']];
   ['prefactura_enviada','esperando_oc','esperando_hes','listo_facturar','facturado','vencido','factorizado','pagado','cubierta'].forEach(function(k){ if(STATUS_SHORT[k] && STATUS_DEFS[k]) leg.push([STATUS_SHORT[k], STATUS_DEFS[k].label]); });
   XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(leg), 'Leyenda');
